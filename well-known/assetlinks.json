@@ -1,1 +1,8 @@
-
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.bermuda_triangle_to_do.twa",
+        "sha256_cert_fingerprints": ["B9:22:B3:63:36:BD:4D:2A:9F:6C:F1:35:FA:97:D2:F4:B1:C5:6C:81:8B:02:0B:8E:CC:6D:02:2D:71:3A:19:1F"]
+      }
+    }]
