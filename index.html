@@ -5919,13 +5919,11 @@ with check (true);`;
       async function sbFetchTrioForDate(dateKey) {
         if (!sbClient) { renderTrioView(); return; }
         try {
-          const me = curOwnerKey();
-          let q = sbClient
+          const { data, error } = await sbClient
             .from(SUPABASE_TABLE)
             .select('*')
-            .eq('task_date', dateKey);
-          if (me) q = q.eq('owner_key', me);
-          const { data, error } = await q.order('created_at', { ascending: true });
+            .eq('task_date', dateKey)
+            .order('created_at', { ascending: true });
           if (error) throw error;
           if (dateKey === trioDate) {
             trioRows.clear();
@@ -6027,7 +6025,6 @@ with check (true);`;
         }
         const row = payload.new;
         if (!row || !row.id) return;
-        if (!me || row.owner_key !== me) return;
         if (row.task_date === trioDate) {
           trioRows.set(row.id, row);
         } else {
@@ -6170,40 +6167,75 @@ with check (true);`;
         if (tTodayBtn) tTodayBtn.style.display = diff !== 0 ? 'inline-flex' : 'none';
 
         const me = curOwnerKey();
-        const displayName = getDisplayName();
         const cfg = getEffectiveSupabaseConfig();
         const setupCard = document.getElementById('trio-setup-card');
         if (setupCard) setupCard.style.display = cfg ? 'none' : 'block';
 
-        const rows = myTasks(t => t.date === trioDate)
-          .map(t => taskToRow(t))
-          .sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+        const members = [...TRIO_MEMBERS];
+        if (me && !members.some(m => m.key === me)) {
+          members.push({ key: me, name: getDisplayName(), emoji: '⭐', accent: '#60a5fa', tint: 'rgba(96, 165, 250, 0.16)' });
+        }
 
-        const done = rows.filter(r => r.status === 'done').length;
-        const notDone = rows.filter(r => r.status === 'not_done').length;
-        const skipped = rows.filter(r => r.status === 'skipped').length;
-        const left = rows.length - done - notDone - skipped;
-        const pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
-        const totalSec = rows.reduce((a, r) => a + getRowLiveSec(r), 0);
-        const studying = rows.some(r => r.is_running && r.timer_started_at);
+        const dataByKey = new Map();
+        members.forEach(m => {
+          if (m.key === me) {
+            const own = myTasks(t => t.date === trioDate).map(t => taskToRow(t));
+            own.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+            dataByKey.set(m.key, own);
+          } else {
+            const arr = [];
+            trioRows.forEach(r => {
+              if (r.owner_key === m.key && r.task_date === trioDate) arr.push(r);
+            });
+            arr.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+            dataByKey.set(m.key, arr);
+          }
+        });
 
-        strip.style.gridTemplateColumns = '1fr';
-        strip.innerHTML = `
-          <div class="ts-chip is-me" style="border-top:2px solid var(--green);">
-            <span class="ts-name">${escapeHtml(getDrTitle())} • Live Desk</span>
+        strip.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+        strip.innerHTML = members.slice(0, 3).map(m => {
+          const rows = dataByKey.get(m.key) || [];
+          const done = rows.filter(r => r.status === 'done').length;
+          const totalSec = rows.reduce((a, r) => a + getRowLiveSec(r), 0);
+          return `<button type="button" class="ts-chip ${m.key === me ? 'is-me' : ''}" data-scroll-member="${m.key}" style="border-top:2px solid ${m.accent};">
+            <span class="ts-name">${m.emoji} ${escapeHtml(m.name)}</span>
             <span class="ts-frac">${done}/${rows.length}</span>
             <span class="ts-time">${(totalSec / 3600).toFixed(1)}h</span>
-          </div>`;
+          </button>`;
+        }).join('');
+        strip.querySelectorAll('[data-scroll-member]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.getElementById(`trio-col-${btn.dataset.scrollMember}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        });
 
-        const listHtml = !rows.length
-          ? `<div class="trio-empty">${escapeHtml(displayName)} ke is date ke todos yahan sync honge — Todos tab me add karo.</div>`
-          : `<div class="trio-task-list">` + rows.map(r => {
+        grid.style.gridTemplateColumns = '';
+        grid.innerHTML = members.map(m => {
+          const rows = dataByKey.get(m.key) || [];
+          const isMe = m.key === me;
+          const done = rows.filter(r => r.status === 'done').length;
+          const notDone = rows.filter(r => r.status === 'not_done').length;
+          const skipped = rows.filter(r => r.status === 'skipped').length;
+          const left = rows.length - done - notDone - skipped;
+          const pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
+          const totalSec = rows.reduce((a, r) => a + getRowLiveSec(r), 0);
+          const studying = rows.some(r => r.is_running && r.timer_started_at);
+
+          let listHtml = '';
+          if (!rows.length) {
+            if (!isMe && !cfg) {
+              listHtml = `<div class="trio-empty">Live connect hone ke baad <strong>${escapeHtml(m.name)}</strong> ke todos yahan real-time dikhenge.</div>`;
+            } else {
+              listHtml = `<div class="trio-empty">${isMe ? 'Is date par aapka koi todo nahi — Todos tab me add karo.' : `${escapeHtml(m.name)} ne is date par abhi koi todo add nahi kiya.`}</div>`;
+            }
+          } else {
+            listHtml = `<div class="trio-task-list">` + rows.map(r => {
               const sec = getRowLiveSec(r);
               const pill =
                 r.status === 'done' ? '<span class="status-pill done">✓ Done</span>' :
                 r.status === 'not_done' ? '<span class="status-pill not_done">✕ Not done</span>' :
                 r.status === 'skipped' ? '<span class="status-pill skipped">↷ Skipped</span>' : '';
-              return `<div class="trio-task-row ${r.status} editable" data-trio-edit="${r.id}" title="Click to change status">
+              return `<div class="trio-task-row ${r.status} ${isMe ? 'editable' : ''}" ${isMe ? `data-trio-edit="${r.id}" title="Click to change status"` : ''}>
                 <span class="trio-status-ico ${r.status}">${getTrioStatusIcon(r.status)}</span>
                 <div class="trio-t-body">
                   <div class="trio-t-title">${escapeHtml(r.title)}</div>
@@ -6215,17 +6247,16 @@ with check (true);`;
                 </div>
               </div>`;
             }).join('') + `</div>`;
+          }
 
-        grid.style.gridTemplateColumns = '1fr';
-        grid.innerHTML = `
-          <article class="trio-col is-me" id="trio-col-${escapeHtml(me || 'self')}" style="--trio-accent:#34d399;--trio-tint:rgba(52,211,153,0.16);">
+          return `<article class="trio-col ${isMe ? 'is-me' : ''}" id="trio-col-${m.key}" style="--trio-accent:${m.accent};--trio-tint:${m.tint};">
             <div class="trio-col-head">
               <div class="trio-who">
-                <div class="trio-avatar">${escapeHtml(getInitial())}</div>
+                <div class="trio-avatar">${m.emoji}</div>
                 <div style="min-width:0;">
                   <div class="trio-name-row">
-                    <span class="trio-name">${escapeHtml(getDrTitle())}</span>
-                    <span class="you-tag">You</span>
+                    <span class="trio-name">Dr. ${escapeHtml(m.name)}</span>
+                    ${isMe ? '<span class="you-tag">You</span>' : ''}
                     ${studying ? '<span class="studying-tag">● Studying</span>' : ''}
                   </div>
                   <div class="trio-submeta">${done}/${rows.length} done (${pct}%) • ${(totalSec / 3600).toFixed(1)}h</div>
@@ -6233,7 +6264,7 @@ with check (true);`;
               </div>
             </div>
             <div class="progress-track" style="height:6px;margin-bottom:4px;">
-              <div class="progress-fill" style="width:${pct}%;background:#34d399;"></div>
+              <div class="progress-fill" style="width:${pct}%;background:${m.accent};box-shadow:0 0 10px ${m.tint};"></div>
             </div>
             <div class="trio-counts">
               <span style="color:#86efac;">✓ ${done}</span>
@@ -6243,10 +6274,11 @@ with check (true);`;
             </div>
             ${listHtml}
             <div class="trio-col-foot">
-              <span>Tap task → Done / Not done / Skipped</span>
-              <button type="button" class="copy-prev-btn" data-trio-add-mine="1" style="padding:3px 9px;font-size:0.68rem;">+ Add</button>
+              <span>${isMe ? 'Tap task → Done / Not done / Skipped' : 'Read-only live view'}</span>
+              ${isMe ? '<button type="button" class="copy-prev-btn" data-trio-add-mine="1" style="padding:3px 9px;font-size:0.68rem;">+ Add</button>' : ''}
             </div>
           </article>`;
+        }).join('');
 
         grid.querySelectorAll('[data-trio-edit]').forEach(el => {
           el.addEventListener('click', () => openStatusModal(el.dataset.trioEdit));
@@ -6808,7 +6840,16 @@ with check (true);`;
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('/sw.js').catch(function () {});
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+          reg.update().catch(function () {});
+          setInterval(function () { reg.update().catch(function () {}); }, 60000);
+        }).catch(function () {});
+        var refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
       });
     }
   </script>
